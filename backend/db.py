@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS packs(
   byte_len REAL NOT NULL,
   fixture_tag TEXT NOT NULL,
   status TEXT NOT NULL,
+  expand_quota REAL NOT NULL DEFAULT 5,
   note TEXT,
   actor TEXT,
   created_at TEXT,
@@ -37,6 +38,7 @@ CREATE TABLE IF NOT EXISTS nest_jobs(
   sniff_no TEXT NOT NULL,
   claimed_depth REAL NOT NULL,
   inner_count REAL NOT NULL,
+  formal INTEGER NOT NULL DEFAULT 1,
   status TEXT NOT NULL,
   note TEXT,
   actor TEXT,
@@ -117,17 +119,69 @@ def data_dir() -> Path:
     return Path(os.environ.get("NESTPACK_DATA") or "/data")
 
 
-def connect() -> sqlite3.Connection:
+def connect(write: bool = False, timeout: float = 30.0) -> sqlite3.Connection:
+    """Open the shared SQLite database.
+
+    ``write=True`` opens an autocommit connection so callers can explicitly
+    issue ``BEGIN IMMEDIATE`` and serialise their read-check-write cycle.
+    Without that, concurrent unpack requests can both pass the sniff gate and
+    write duplicate expand rows / skew pack quota accounting.
+    """
     folder = data_dir()
     folder.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(folder / "nestpack.sqlite3")
+    conn = sqlite3.connect(
+        folder / "nestpack.sqlite3",
+        timeout=timeout,
+        isolation_level=None if write else "",
+    )
     conn.row_factory = sqlite3.Row
+    # A queued writer should wait for the current one instead of failing the
+    # request outright.  This is what keeps normal containers at zero failures
+    # while a cutover load test mixes compliant and damaged shells.
+    try:
+        conn.execute("PRAGMA busy_timeout = " + str(int(timeout * 1000)))
+    except sqlite3.Error:
+        pass
     return conn
+
+
+def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    try:
+        rows = conn.execute("PRAGMA table_info(" + table + ")").fetchall()
+    except sqlite3.Error:
+        return set()
+    return {str(row[1]) for row in rows}
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Additive, idempotent migrations.
+
+    Existing rows are treated as formal records so a deployment upgrade does
+    not silently drop quota already consumed by earlier jobs.
+    """
+    if "nest_jobs" in _tables(conn) and "formal" not in _columns(conn, "nest_jobs"):
+        conn.execute("ALTER TABLE nest_jobs ADD COLUMN formal INTEGER NOT NULL DEFAULT 1")
+    if "packs" in _tables(conn) and "expand_quota" not in _columns(conn, "packs"):
+        conn.execute("ALTER TABLE packs ADD COLUMN expand_quota REAL NOT NULL DEFAULT 5")
+
+
+def _tables(conn: sqlite3.Connection) -> set[str]:
+    try:
+        rows = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    except sqlite3.Error:
+        return set()
+    return {str(row[0]) for row in rows}
 
 
 def ensure_db() -> None:
     with connect() as conn:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+        except sqlite3.Error:
+            pass
         conn.executescript(SCHEMA)
+        _migrate(conn)
         conn.commit()
 
 

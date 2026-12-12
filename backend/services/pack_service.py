@@ -6,6 +6,7 @@ from typing import Any
 
 from db import audit, connect, now_iso
 from services.policy import validate_status
+from services import shell_gate
 
 TABLE = "packs"
 TITLE = "包册登记"
@@ -13,24 +14,35 @@ FIELDS = ['pack_code', 'source_lane', 'byte_len', 'fixture_tag']
 NUMERIC = ['byte_len']
 
 
+def _decorate(conn, item: dict[str, Any]) -> dict[str, Any]:
+    """Attach the shared shell-gate view so the pack list aligns with the
+    sniff detail and the expand queue on one mutually exclusive state."""
+    gate = shell_gate.pack_gate(conn, item)
+    item.update(gate)
+    item["status_zh"] = str(gate.get("expand_state") or "")
+    return item
+
+
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
     with connect() as conn:
         rows = conn.execute("SELECT * FROM " + TABLE + " ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-    out = []
-    for row in rows:
-        item = dict(row)
-        item["brief"] = brief_line(item)
-        out.append(item)
+        out = []
+        for row in rows:
+            item = dict(row)
+            item["brief"] = brief_line(item)
+            _decorate(conn, item)
+            out.append(item)
     return out
 
 
 def get_item(item_id: int) -> dict[str, Any] | None:
     with connect() as conn:
         row = conn.execute("SELECT * FROM " + TABLE + " WHERE id=?", (item_id,)).fetchone()
-    if not row:
-        return None
-    item = dict(row)
-    item["brief"] = brief_line(item)
+        if not row:
+            return None
+        item = dict(row)
+        item["brief"] = brief_line(item)
+        _decorate(conn, item)
     return item
 
 
@@ -52,10 +64,15 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
         except (TypeError, ValueError) as exc:
             raise ValueError(key + "必须是数字") from exc
     validate_status(TABLE, str(data.get("status") or ""))
+    quota = data.get("expand_quota", shell_gate.DEFAULT_EXPAND_QUOTA)
+    try:
+        data["expand_quota"] = float(quota)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("expand_quota 必须是数字") from exc
     data["created_at"] = now_iso()
     data["updated_at"] = now_iso()
     data["actor"] = actor or "system"
-    cols = FIELDS + ["status", "note", "actor", "created_at", "updated_at"]
+    cols = FIELDS + ["expand_quota", "status", "note", "actor", "created_at", "updated_at"]
     values = [data.get(col) for col in cols]
     placeholders = ", ".join("?" for _ in cols)
     with connect() as conn:
@@ -98,10 +115,22 @@ def summarize() -> dict[str, Any]:
     for row in rows:
         key = str(row.get("status") or "未知")
         by_status[key] = by_status.get(key, 0) + 1
+    by_expand_state: dict[str, int] = {}
+    quota_total = 0.0
+    quota_used = 0
+    for row in rows:
+        state = str(row.get("expand_state") or "")
+        by_expand_state[state] = by_expand_state.get(state, 0) + 1
+        quota_total += float(row.get("quota_total") or 0)
+        quota_used += int(row.get("quota_used") or 0)
     return {
         "title": TITLE,
         "total": len(rows),
         "by_status": by_status,
+        "by_expand_state": by_expand_state,
+        "quota_total": quota_total,
+        "quota_used": quota_used,
+        "quota_remaining": max(quota_total - quota_used, 0),
         "briefs": [row.get("brief") for row in rows[:5]],
     }
 

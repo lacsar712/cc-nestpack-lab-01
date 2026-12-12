@@ -4,7 +4,7 @@
   const title = "包册登记";
   async function refresh() {
     const rows = await NP.get(api);
-    NP.renderTable(document.getElementById("data-table"), rows.items || [], ['id', 'status', 'pack_code', 'brief']);
+    NP.renderTable(document.getElementById("data-table"), rows.items || [], ['id', 'status', 'expand_state', 'expand_reason', 'pack_code', 'quota_used', 'quota_total', 'brief']);
     const sum = await NP.get(api + "/summary");
     document.getElementById("summary-box").textContent = JSON.stringify(sum, null, 2);
   }

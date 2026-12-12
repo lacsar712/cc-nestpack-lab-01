@@ -12,7 +12,7 @@ from db import ensure_db
 from seed import seed_data
 from session_util import COOKIE, current_user, require_login, require_write
 from services.policy import policy_bundle
-from services import GATE_MOD
+from services import GATE_MOD, shell_gate
 
 FRONTEND = Path(os.environ.get("LAB_FRONTEND") or str(Path(__file__).resolve().parents[1] / "frontend"))
 
@@ -202,6 +202,11 @@ def handle(method: str, path: str, body: dict | None, cookies: dict, headers: di
             svc = import_module("services." + mod_name)
             try:
                 item = svc.create_item(body or {}, user["username"])
+            except shell_gate.ExpandLocked as exc:
+                return json_bytes(
+                    {"error": str(exc), "status": "嗅探拒拆", "expand_locked": True},
+                    409,
+                ) + (None, None, None)
             except ValueError as exc:
                 return json_bytes({"error": str(exc)}, 400) + (None, None, None)
             return json_bytes({"item": item}) + (None, None, None)

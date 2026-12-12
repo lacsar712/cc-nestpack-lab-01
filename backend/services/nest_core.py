@@ -475,6 +475,13 @@ def build_cycle() -> bytes:
     return pack_outer(TYPE_OUTER, 2, 1, len(inners), 1, 0) + body
 
 
+def build_broken_shell() -> bytes:
+    """封壳残损：外层头校验和被破坏，嗅探只能判定为嗅探失败。"""
+    blob = bytearray(build_clean())
+    blob[HEADER_BODY] ^= 0xFF  # 打坏外层头校验和的低字节
+    return bytes(blob)
+
+
 def scenario_clean() -> bytes:
     return build_clean()
 
@@ -495,6 +502,10 @@ def scenario_cycle() -> bytes:
     return build_cycle()
 
 
+def scenario_broken_shell() -> bytes:
+    return build_broken_shell()
+
+
 def write_fixture_set(folder: Path) -> dict[str, int]:
     folder.mkdir(parents=True, exist_ok=True)
     mapping = {
@@ -503,6 +514,7 @@ def write_fixture_set(folder: Path) -> dict[str, int]:
         "disguise.bin": scenario_disguise(),
         "unclosed.bin": scenario_unclosed(),
         "cycle.bin": scenario_cycle(),
+        "broken_shell.bin": scenario_broken_shell(),
     }
     sizes: dict[str, int] = {}
     for name, blob in mapping.items():

@@ -30,11 +30,22 @@ window.NP = {
   },
   chipForStatus(st) {
     const s = String(st || "");
-    const bad = ["嗅探失败", "外层未闭", "展开失败", "嵌套过深", "深度未过", "内层伪装", "循环嵌套", "核验未过", "报告未过", "阻塞", "失败"];
-    const good = ["已嗅探", "已展开", "深度通过", "核验通过", "报告通过", "已封存", "在册", "可封存"];
+    const bad = ["嗅探失败", "外层未闭", "展开失败", "嵌套过深", "深度未过", "内层伪装", "循环嵌套", "核验未过", "报告未过", "阻塞", "失败", "嗅探拒拆", "影子"];
+    const good = ["已嗅探", "已展开", "深度通过", "核验通过", "报告通过", "已封存", "在册", "可封存", "可展开"];
     if (bad.some((x) => s.indexOf(x) >= 0)) return '<span class="chip warn">' + s + "</span>";
     if (good.some((x) => s.indexOf(x) >= 0)) return '<span class="chip ok">' + s + "</span>";
     return '<span class="chip">' + s + "</span>";
+  },
+  // 三个页面共用的唯一互斥展开态渲染：嗅探拒拆 / 可展开 / 待嗅探 / 额满。
+  chipForExpand(state) {
+    const s = String(state || "");
+    const map = {
+      "嗅探拒拆": '<span class="chip warn" data-expand-state="嗅探拒拆">嗅探拒拆 · 建单已锁</span>',
+      "可展开": '<span class="chip ok" data-expand-state="可展开">可展开</span>',
+      "额满": '<span class="chip warn" data-expand-state="额满">额度已满</span>',
+      "待嗅探": '<span class="chip" data-expand-state="待嗅探">待嗅探</span>'
+    };
+    return map[s] || '<span class="chip" data-expand-state="' + s + '">' + s + "</span>";
   },
   async boot(title) {
     this.wireChrome();
@@ -96,9 +107,19 @@ window.NP = {
     if (!el) return;
     if (!rows || !rows.length) { el.innerHTML = "<p class=\"muted\">暂无数据</p>"; return; }
     const keys = prefer && prefer.length ? [...new Set(prefer.concat(Object.keys(rows[0])))] : Object.keys(rows[0]);
-    el.innerHTML = "<table><thead><tr>" + keys.map((k) => "<th>" + k + "</th>").join("") + "</tr></thead><tbody>" +
+    const labels = {
+      expand_state: "展开态",
+      expand_reason: "封壳缘由",
+      quota_used: "已占额",
+      quota_total: "额度",
+      quota_remaining: "剩余额度",
+      formal: "正式"
+    };
+    el.innerHTML = "<table><thead><tr>" + keys.map((k) => "<th>" + (labels[k] || k) + "</th>").join("") + "</tr></thead><tbody>" +
       rows.map((row) => "<tr>" + keys.map((k) => {
         if (k === "status") return "<td>" + NP.chipForStatus(row[k]) + "</td>";
+        if (k === "expand_state") return "<td>" + NP.chipForExpand(row[k]) + "</td>";
+        if (k === "formal") return "<td>" + (Number(row[k]) ? "正式" : '<span class="chip warn">影子</span>') + "</td>";
         const val = row[k];
         return "<td>" + (val === undefined || val === null ? "" : val) + "</td>";
       }).join("") + "</tr>").join("") + "</tbody></table>";

@@ -6,6 +6,7 @@ from importlib import import_module
 from typing import Any
 
 from db import connect
+from services import shell_gate
 
 BUNDLE_CALLS = [
     ("pack_service", "pack_bundle"),
@@ -16,7 +17,7 @@ BUNDLE_CALLS = [
     ("expand_report_service", "rprt_bundle"),
     ("seal_stamp_service", "seal_bundle")
 ]
-BAD_STATUS = ('嗅探失败', '外层未闭', '展开失败', '嵌套过深', '深度未过', '内层伪装', '循环嵌套', '核验未过', '报告未过', '阻塞')
+BAD_STATUS = ('嗅探失败', '外层未闭', '展开失败', '嵌套过深', '深度未过', '内层伪装', '循环嵌套', '核验未过', '报告未过', '阻塞', '嗅探拒拆')
 TITLES = {'packs': '包册登记', 'outersniffs': '外层嗅探', 'nestjobs': '嵌套展开', 'depthgates': '深度闸', 'inners': '内层对象核验', 'reports': '展开对抗报告', 'seals': '封存放行'}
 
 
@@ -30,7 +31,18 @@ def snapshot(ref: str = "") -> dict[str, Any]:
         packs["inners"] = conn.execute("SELECT * FROM inner_objects ORDER BY id DESC LIMIT 8").fetchall()
         packs["reports"] = conn.execute("SELECT * FROM expand_reports ORDER BY id DESC LIMIT 8").fetchall()
         packs["seals"] = conn.execute("SELECT * FROM seal_stamps ORDER BY id DESC LIMIT 8").fetchall()
-    pages = {key: [dict(row) for row in rows] for key, rows in packs.items()}
+        pages = {}
+        for key, rows in packs.items():
+            items = [dict(row) for row in rows]
+            for item in items:
+                # 三个页面必须口径一致：包册、嗅探详情、展开队列共用同一互斥态。
+                if key == "packs":
+                    item.update(shell_gate.pack_gate(conn, item))
+                elif key == "outersniffs":
+                    item.update(shell_gate.sniff_gate(conn, item))
+                elif key == "nestjobs":
+                    item.update(shell_gate.job_gate(conn, item))
+            pages[key] = items
     checks = []
     for key, rows in pages.items():
         ok = bool(rows)

@@ -4,7 +4,7 @@
   const title = "嵌套展开";
   async function refresh() {
     const rows = await NP.get(api);
-    NP.renderTable(document.getElementById("data-table"), rows.items || [], ['id', 'status', 'job_no', 'brief']);
+    NP.renderTable(document.getElementById("data-table"), rows.items || [], ['id', 'status', 'expand_state', 'expand_reason', 'formal', 'job_no', 'brief']);
     const sum = await NP.get(api + "/summary");
     document.getElementById("summary-box").textContent = JSON.stringify(sum, null, 2);
   }

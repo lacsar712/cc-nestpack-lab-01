@@ -44,12 +44,20 @@ def seed_data() -> None:
             ["NPK-LOOP", "inbox-c", float(sizes["cycle.bin"]), "cycle", "在册", "seed-cycle", "seeder", ts, ts],
         )
         conn.execute(
+            "INSERT INTO packs(pack_code, source_lane, byte_len, fixture_tag, status, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            ["NPK-BROKEN", "inbox-d", float(sizes["broken_shell.bin"]), "broken_shell", "在册", "seed-broken-shell", "seeder", ts, ts],
+        )
+        conn.execute(
             "INSERT INTO outer_sniffs(sniff_no, pack_code, outer_type, closed_flag, status, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
             ["SNF-01", "NPK-CLEAN", "容器外壳", "已闭", "已嗅探", "seed-ok-sniff", "seeder", ts, ts],
         )
         conn.execute(
             "INSERT INTO outer_sniffs(sniff_no, pack_code, outer_type, closed_flag, status, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
             ["SNF-OPEN", "NPK-OPEN", "容器外壳", "外层未闭", "外层未闭", "seed-open-outer", "seeder", ts, ts],
+        )
+        conn.execute(
+            "INSERT INTO outer_sniffs(sniff_no, pack_code, outer_type, closed_flag, status, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            ["SNF-BROKEN", "NPK-BROKEN", "未知", "未知", "嗅探失败", "seed-broken-shell-sniff", "seeder", ts, ts],
         )
         conn.execute(
             "INSERT INTO nest_jobs(job_no, sniff_no, claimed_depth, inner_count, status, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",

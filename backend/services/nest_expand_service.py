@@ -6,6 +6,7 @@ from typing import Any
 
 from db import audit, connect, now_iso
 from services.policy import validate_status
+from services import shell_gate
 
 TABLE = "nest_jobs"
 TITLE = "嵌套展开"
@@ -13,24 +14,34 @@ FIELDS = ['job_no', 'sniff_no', 'claimed_depth', 'inner_count']
 NUMERIC = ['claimed_depth', 'inner_count']
 
 
+def _decorate(conn, item: dict[str, Any]) -> dict[str, Any]:
+    """Attach the shared shell-gate view so the expand queue carries the same
+    mutually exclusive state as the pack list and the sniff detail."""
+    item.update(shell_gate.job_gate(conn, item))
+    item["formal"] = int(item.get("formal") or 0)
+    return item
+
+
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
     with connect() as conn:
         rows = conn.execute("SELECT * FROM " + TABLE + " ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-    out = []
-    for row in rows:
-        item = dict(row)
-        item["brief"] = brief_line(item)
-        out.append(item)
+        out = []
+        for row in rows:
+            item = dict(row)
+            item["brief"] = brief_line(item)
+            _decorate(conn, item)
+            out.append(item)
     return out
 
 
 def get_item(item_id: int) -> dict[str, Any] | None:
     with connect() as conn:
         row = conn.execute("SELECT * FROM " + TABLE + " WHERE id=?", (item_id,)).fetchone()
-    if not row:
-        return None
-    item = dict(row)
-    item["brief"] = brief_line(item)
+        if not row:
+            return None
+        item = dict(row)
+        item["brief"] = brief_line(item)
+        _decorate(conn, item)
     return item
 
 
@@ -55,16 +66,30 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     data["created_at"] = now_iso()
     data["updated_at"] = now_iso()
     data["actor"] = actor or "system"
-    cols = FIELDS + ["status", "note", "actor", "created_at", "updated_at"]
-    values = [data.get(col) for col in cols]
+    sniff_no = str(data.get("sniff_no") or "")
+    # 影子单不能被外部当作正式记录写入；只有显式 formal 标记才生效。
+    formal = 0 if str(data.get("formal") or "1") in {"0", "false", "False"} else 1
+    cols = FIELDS + ["formal", "status", "note", "actor", "created_at", "updated_at"]
+    values = [data.get(col) for col in cols[:len(FIELDS)]] + [formal] + [data.get(col) for col in cols[len(FIELDS) + 1:]]
     placeholders = ", ".join("?" for _ in cols)
-    with connect() as conn:
-        cur = conn.execute(
-            "INSERT INTO " + TABLE + " (" + ", ".join(cols) + ") VALUES (" + placeholders + ")",
-            values,
-        )
-        conn.commit()
-        item_id = int(cur.lastrowid)
+    conn = connect(write=True)
+    try:
+        # 串行化：同一坏壳包的并发下单在这里排队，先到者写入，后到者看到
+        # 一致的嗅探结论与额度后被整笔退回，不会双写正式主行。
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            sniff = shell_gate.assert_can_expand(conn, sniff_no, str(data.get("pack_code") or ""))
+            cur = conn.execute(
+                "INSERT INTO " + TABLE + " (" + ", ".join(cols) + ") VALUES (" + placeholders + ")",
+                values,
+            )
+            item_id = int(cur.lastrowid)
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+    finally:
+        conn.close()
     audit(TABLE, item_id, "create", TITLE + "写入", actor)
     item = get_item(item_id)
     if not item:
@@ -79,6 +104,8 @@ def update_status(item_id: int, status: str, actor: str) -> dict[str, Any]:
     old = get_item(item_id)
     if not old:
         raise ValueError("记录不存在")
+    if status == "已展开" and not int(old.get("formal") or 0):
+        raise ValueError("影子拆解单不得充当正式展开记录")
     with connect() as conn:
         conn.execute(
             "UPDATE " + TABLE + " SET status=?, updated_at=? WHERE id=?",
@@ -95,13 +122,25 @@ def update_status(item_id: int, status: str, actor: str) -> dict[str, Any]:
 def summarize() -> dict[str, Any]:
     rows = list_items(500)
     by_status: dict[str, int] = {}
+    by_expand_state: dict[str, int] = {}
+    formal = 0
+    shadow = 0
     for row in rows:
         key = str(row.get("status") or "未知")
         by_status[key] = by_status.get(key, 0) + 1
+        state = str(row.get("expand_state") or "")
+        by_expand_state[state] = by_expand_state.get(state, 0) + 1
+        if int(row.get("formal") or 0):
+            formal += 1
+        else:
+            shadow += 1
     return {
         "title": TITLE,
         "total": len(rows),
+        "formal": formal,
+        "shadow": shadow,
         "by_status": by_status,
+        "by_expand_state": by_expand_state,
         "briefs": [row.get("brief") for row in rows[:5]],
     }
 
